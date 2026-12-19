@@ -22,7 +22,7 @@ from quartermaster.snipes import IllegalTransition
 CAP = 100_000
 
 
-# deadline=None: each step hits a real SQLite session; a wall-clock deadline flakes under parallel load.
+# deadline=None: each step hits a real SQLite session; a time deadline flakes under load.
 @settings(max_examples=40, stateful_step_count=25, deadline=None)
 class LedgerStateMachine(RuleBasedStateMachine):
     def __init__(self) -> None:
