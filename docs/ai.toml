@@ -1,0 +1,20 @@
+# Runtime AI inventory (kept complete by `python tools/bom.py check`; becomes the AIBOM of each release).
+# Reviewed from the code: src/quartermaster/llm.py is the only AI call site.
+
+# Tests use fake `create` callables and never reach the API.
+exclude = ["tests/**"]
+reviewed = 2026-12-19
+
+[[service]]
+id = "S-01"
+name = "Anthropic Messages API (claude-haiku-4-5-20251001), structured field extraction from listing emails"
+provider = "Anthropic"
+endpoints = ["https://api.anthropic.com/v1/messages"]
+data_sent = """Optional: only when ANTHROPIC_API_KEY is set; without it the null extractor runs and nothing leaves the process. \
+What is sent: one call per classifieds listing email (never for deterministic-only sources such as SerpApi or eBay, \
+which assert_llm_allowed refuses). The body is the guard-scanned text: control characters removed, truncated to \
+8000 characters, wrapped in untrusted-data markers. It is the text of an alert email the user forwarded to the tool, \
+so it may contain what the seller wrote (seller name, location, contact details, prices, listing URLs). The \
+mailbox itself, credentials, the ledger and other listings are not sent. The model has no tools except one \
+structured-output emitter and its output is cross-validated against regex extraction before use."""
+where = ["src/quartermaster/llm.py"]

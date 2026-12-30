@@ -8,22 +8,100 @@ on:
 permissions:
   contents: read
 
-# Publishes to PyPI via Trusted Publishing (OIDC) -- NO API token is stored anywhere.
+# Three jobs, so no job that holds a write token installs tools:
+#   build   (read-only)       builds the distributions and the three bills of materials, verifies them
+#   pypi    (OIDC only)       publishes the built distributions to PyPI via Trusted Publishing (no token stored)
+#   attach  (contents: write) attaches the distributions, the bills of materials and the sums to the GitHub release
 # One-time setup (PyPI UI): add a "pending publisher" with
 #   project = qmaster | owner = Wombat164 | repo = quartermaster | workflow = release.yml | environment = pypi
-# Trigger: publish a GitHub Release (auto), or run this workflow manually (workflow_dispatch).
+# Trigger: publish a GitHub Release (auto), or run this workflow manually (workflow_dispatch; builds and
+# verifies, and publishes to PyPI, but attaches to no release).
 jobs:
-  pypi:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Build sdist + wheel
+        run: uv build
+
+      # SBOM: the SBOM generator is pinned by version and hash (requirements-release.txt) and lives in its
+      # own venv; the SBOM describes a clean venv holding only the locked runtime dependencies + the wheel.
+      - name: Install the pinned SBOM generator
+        run: |
+          uv venv --seed .sbom-tool
+          uv pip install --python .sbom-tool --require-hashes -r requirements-release.txt
+      - name: Clean runtime venv (locked dependencies + the built wheel)
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requirements-runtime.txt
+          uv venv .sbom-app
+          uv pip install --python .sbom-app --require-hashes -r requirements-runtime.txt
+          uv pip install --python .sbom-app --no-deps dist/*.whl
+      - name: Name and date of the release
+        id: rel
+        run: |
+          version="$(uv run --no-project python -c "import tomllib,sys;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "epoch=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
+      - name: Bills of materials (SBOM, CBOM, AIBOM) and their verification
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.rel.outputs.epoch }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          .sbom-tool/bin/cyclonedx-py environment .sbom-app/bin/python --pyproject pyproject.toml --spec-version 1.6 \
+            --output-reproducible --output-format JSON --output-file "dist/qmaster-${VERSION}.sbom.cdx.json"
+          python3 tools/bom.py cbom --name qmaster --version "${VERSION}" --out "dist/qmaster-${VERSION}.cbom.cdx.json"
+          python3 tools/bom.py aibom --name qmaster --version "${VERSION}" --out "dist/qmaster-${VERSION}.aibom.cdx.json"
+          python3 tools/bom.py verify dist
+      - name: Sums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: pypi
     permissions:
       id-token: write # mint the short-lived OIDC token Trusted Publishing exchanges for an upload
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist/
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
-      - name: Build sdist + wheel
-        run: uv build
       - name: Publish to PyPI (Trusted Publishing, no token)
-        run: uv publish --trusted-publishing always
+        run: uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz
+
+  attach:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload release assets; this job runs no installs
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist/
+      - name: Attach the distributions, the three bills of materials and the sums to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "${TAG}" dist/* --clobber --repo "${GITHUB_REPOSITORY}"

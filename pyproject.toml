@@ -36,6 +36,7 @@ dev = [
   "pytest>=8",
   "pytest-asyncio>=0.24",
   "pytest-cov>=5",
+  "pytest-xdist>=3.6",
   "respx>=0.21",
   "hypothesis>=6",
   "bandit>=1.7",
@@ -73,7 +74,7 @@ packages = ["src/quartermaster"]
 line-length = 100
 target-version = "py313"
 src = ["src", "tests"]
-extend-exclude = ["alembic"]  # framework-generated env + migrations
+extend-exclude = ["alembic", "tools"]  # alembic: framework-generated; tools: shared supply-chain scripts kept byte-identical to upstream
 
 [tool.ruff.lint]
 # E/F pyflakes+pycodestyle, I isort, UP pyupgrade, B bugbear, S bandit-security,

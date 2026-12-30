@@ -3,6 +3,19 @@
 Lightweight decision log. Plan-affecting or plan-extending choices go here so code and
 `docs/plan-final.md` never drift. Newest first.
 
+## 2026-12-19 -- Release bills of materials (SBOM, CBOM, AIBOM) and parallel CI
+
+Each release now carries three CycloneDX 1.6 files beside the wheel and sdist, with `SHA256SUMS` over all of
+them. The release workflow is split so no job that holds a write token installs tools: `build` (read-only)
+builds and verifies, `pypi` (OIDC only) publishes the built files, `attach` (contents: write) uploads them to the
+release. The SBOM generator (`cyclonedx-bom==9.0.2`) is hash-locked in `requirements-release.txt`.
+`docs/ai.toml` inventories the one runtime AI call (Anthropic messages API, opt-in via `ANTHROPIC_API_KEY`) and
+what it receives; `python tools/bom.py check` keeps it complete in CI. No `docs/crypto.toml`: the code does no
+signing, verifying or key exchange of its own (TLS is the standard library's and httpx's), so the CBOM says so.
+CI runs pytest with `-n auto --dist loadgroup`, cancels superseded pull-request runs and has timeouts on
+every job; job names `check` and `gitleaks` are unchanged. The hypothesis ledger test lost its wall-clock
+deadline (it flaked under parallel load).
+
 ## 2026-06-28 -- PyPI packaging: dist name `qmaster` + Trusted Publishing
 
 `quartermaster` is taken on PyPI (the unrelated 2017 package), so the DISTRIBUTION name is `qmaster`
